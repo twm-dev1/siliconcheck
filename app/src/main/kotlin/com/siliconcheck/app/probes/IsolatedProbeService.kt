@@ -31,6 +31,7 @@ class IsolatedProbeService : Service() {
             val result = try {
                 when (probeId) {
                     PROBE_LITERT_TPU -> LiteRtTpuProbe.run(applicationContext)
+                    PROBE_OPEN_LLM -> OpenLlmProbe.run(applicationContext)
                     PROBE_VULKAN_GPU -> PlatformHardwareProbes.runVulkanGpuProbe(applicationContext)
                     PROBE_NNAPI -> PlatformHardwareProbes.runNnapiProbe()
                     PROBE_CPU_MTE -> PlatformHardwareProbes.runDeviceAndCpuMte(applicationContext)
@@ -83,6 +84,7 @@ class IsolatedProbeService : Service() {
         const val KEY_RESULT_JSON = "result_json"
 
         const val PROBE_LITERT_TPU = "litert_tpu"
+        const val PROBE_OPEN_LLM = "open_llm"
         const val PROBE_VULKAN_GPU = "vulkan_gpu"
         const val PROBE_NNAPI = "nnapi_hal"
         const val PROBE_CPU_MTE = "cpu_mte"

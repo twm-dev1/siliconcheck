@@ -8,6 +8,7 @@ composeBom = "2026.03.01"
 junit = "4.13.2"
 coroutines = "1.10.2"
 litert = "2.5.0"
+litertlm = "0.21.0"
 mlkitGenaiPrompt = "1.0.0"
 
 [libraries]
@@ -27,6 +28,7 @@ litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
 litert-api = { module = "com.google.ai.edge.litert:litert-api", version.ref = "litert" }
 litert-gpu = { module = "com.google.ai.edge.litert:litert-gpu", version.ref = "litert" }
 litert-npu-google-tensor = { module = "com.google.ai.edge.litert:litert-npu-runtime-google-tensor", version.ref = "litert" }
+litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
 mlkit-genai-prompt = { module = "com.google.mlkit:genai-prompt", version.ref = "mlkitGenaiPrompt" }
 junit = { module = "junit:junit", version.ref = "junit" }
 

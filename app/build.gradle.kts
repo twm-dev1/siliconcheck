@@ -30,8 +30,8 @@ android {
         applicationId = "com.siliconcheck.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -113,10 +113,10 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    implementation(libs.litert)
+    // litertlm-android bundles litert-ynnpack:2.5.0 (drop-in superset of litert:2.5.0) + litert-gpu:2.5.0
     implementation(libs.litert.api)
-    implementation(libs.litert.gpu)
     implementation(libs.litert.npu.google.tensor)
+    implementation(libs.litertlm.android)
     implementation(libs.mlkit.genai.prompt)
 
     testImplementation(libs.junit)

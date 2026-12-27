@@ -3,11 +3,14 @@ package com.siliconcheck.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -31,10 +34,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -69,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.siliconcheck.app.probes.ProbeResult
 import com.siliconcheck.app.probes.ProbeStatus
 import com.siliconcheck.app.ui.DashboardState
+import com.siliconcheck.app.ui.LlmDownloadState
 import com.siliconcheck.app.ui.SiliconViewModel
 
 private val BgCanvas = Color(0xFF0B1117)
@@ -101,10 +107,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = SiliconColors) {
                 val state by viewModel.state.collectAsStateWithLifecycle()
+                val filePicker = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument(),
+                ) { uri: Uri? ->
+                    if (uri != null) viewModel.importLocalLlmModel(uri)
+                }
+
                 SiliconCheckScreen(
                     state = state,
                     onRunAll = { viewModel.runAllProbes() },
                     onRunSingle = { viewModel.runSingleProbe(it) },
+                    onDownloadDefaultLlm = { viewModel.downloadDefaultLlmModel() },
+                    onPickLocalLlm = { filePicker.launch(arrayOf("*/*")) },
                 )
             }
         }
@@ -116,6 +130,8 @@ private fun SiliconCheckScreen(
     state: DashboardState,
     onRunAll: () -> Unit,
     onRunSingle: (String) -> Unit,
+    onDownloadDefaultLlm: () -> Unit,
+    onPickLocalLlm: () -> Unit,
 ) {
     val context = LocalContext.current
     val categories = remember(state.probes) {
@@ -158,7 +174,10 @@ private fun SiliconCheckScreen(
                 items(list, key = { it.id }) { probe ->
                     ProbeCard(
                         probe = probe,
+                        llmDownload = if (probe.id == "open_llm") state.llmDownload else null,
                         onRerun = { onRunSingle(probe.id) },
+                        onDownloadDefaultLlm = onDownloadDefaultLlm,
+                        onPickLocalLlm = onPickLocalLlm,
                     )
                 }
             }
@@ -275,9 +294,19 @@ private fun HeroSummaryCard(
 @Composable
 private fun ProbeCard(
     probe: ProbeResult,
+    llmDownload: LlmDownloadState?,
     onRerun: () -> Unit,
+    onDownloadDefaultLlm: () -> Unit,
+    onPickLocalLlm: () -> Unit,
 ) {
-    var expanded by remember(probe.id) { mutableStateOf(probe.id == "titan_strongbox" || probe.id == "litert_tpu" || probe.id == "aicore_genai") }
+    var expanded by remember(probe.id) {
+        mutableStateOf(
+            probe.id == "titan_strongbox" ||
+                probe.id == "litert_tpu" ||
+                probe.id == "nnapi_hal" ||
+                probe.id == "open_llm",
+        )
+    }
     val statusColor = when (probe.status) {
         ProbeStatus.VERIFIED -> AccentEmerald
         ProbeStatus.PARTIAL -> AccentAmber
@@ -331,6 +360,57 @@ private fun ProbeCard(
                 fontWeight = FontWeight.Medium,
             )
 
+            // Extra interactive controls for the Open-Weights LLM card
+            if (llmDownload != null) {
+                Spacer(Modifier.height(10.dp))
+                if (llmDownload.isDownloading) {
+                    Text(llmDownload.statusText, color = AccentCyan, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { llmDownload.progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape),
+                        color = AccentCyan,
+                        trackColor = CardBorder,
+                    )
+                } else {
+                    if (llmDownload.statusText.isNotEmpty()) {
+                        Text(llmDownload.statusText, color = TextMuted, fontSize = 11.sp)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Button(
+                            onClick = onDownloadDefaultLlm,
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color(0xFF041C2B)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (llmDownload.activeModelName != null) "Re-download SmolLM2" else "Download SmolLM2 (136M)",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onPickLocalLlm,
+                            border = BorderStroke(1.dp, CardBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Pick .litertlm", color = TextPrimary, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = expanded && (probe.metrics.isNotEmpty() || probe.detail.isNotEmpty())) {
                 Column(modifier = Modifier.padding(top = 10.dp)) {
                     if (probe.detail.isNotEmpty()) {
@@ -350,7 +430,7 @@ private fun ProbeCard(
                                 text = m.label,
                                 color = TextMuted,
                                 fontSize = 12.sp,
-                                modifier = Modifier.weight(0.45f),
+                                modifier = Modifier.weight(0.42f),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
@@ -358,7 +438,7 @@ private fun ProbeCard(
                                 color = TextPrimary,
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.weight(0.55f),
+                                modifier = Modifier.weight(0.58f),
                             )
                         }
                     }
