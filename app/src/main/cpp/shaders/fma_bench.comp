@@ -1,0 +1,29 @@
+#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) buffer OutputBuf {
+    vec4 data[];
+};
+
+layout(push_constant) uniform Params {
+    uint iters;
+} params;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    vec4 a0 = vec4(2.0);
+    vec4 a1 = vec4(2.0);
+    vec4 a2 = vec4(2.0);
+    vec4 a3 = vec4(2.0);
+    const vec4 half_v = vec4(0.5);
+    const vec4 one_v = vec4(1.0);
+
+    for (uint i = 0u; i < params.iters; ++i) {
+        a0 = fma(a0, half_v, one_v);
+        a1 = fma(a1, half_v, one_v);
+        a2 = fma(a2, half_v, one_v);
+        a3 = fma(a3, half_v, one_v);
+    }
+
+    data[idx] = (a0 + a1 + a2 + a3) * 0.25;
+}

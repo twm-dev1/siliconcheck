@@ -1,0 +1,396 @@
+package com.siliconcheck.app
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.siliconcheck.app.probes.ProbeResult
+import com.siliconcheck.app.probes.ProbeStatus
+import com.siliconcheck.app.ui.DashboardState
+import com.siliconcheck.app.ui.SiliconViewModel
+
+private val BgCanvas = Color(0xFF0B1117)
+private val CardSurface = Color(0xFF131C26)
+private val CardBorder = Color(0xFF223142)
+private val AccentEmerald = Color(0xFF10B981)
+private val AccentCyan = Color(0xFF38BDF8)
+private val AccentAmber = Color(0xFFF59E0B)
+private val AccentCoral = Color(0xFFEF4444)
+private val AccentSlate = Color(0xFF64748B)
+private val TextPrimary = Color(0xFFF1F5F9)
+private val TextMuted = Color(0xFF94A3B8)
+
+private val SiliconColors = darkColorScheme(
+    primary = AccentEmerald,
+    secondary = AccentCyan,
+    background = BgCanvas,
+    surface = CardSurface,
+    onPrimary = Color(0xFF042018),
+    onBackground = TextPrimary,
+    onSurface = TextPrimary,
+)
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: SiliconViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme = SiliconColors) {
+                val state by viewModel.state.collectAsStateWithLifecycle()
+                SiliconCheckScreen(
+                    state = state,
+                    onRunAll = { viewModel.runAllProbes() },
+                    onRunSingle = { viewModel.runSingleProbe(it) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SiliconCheckScreen(
+    state: DashboardState,
+    onRunAll: () -> Unit,
+    onRunSingle: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val categories = remember(state.probes) {
+        state.probes.groupBy { it.category }
+    }
+
+    Scaffold(
+        containerColor = BgCanvas,
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "hero") {
+                HeroSummaryCard(
+                    state = state,
+                    onRunAll = onRunAll,
+                    onCopyReport = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("SiliconCheck Report", state.toReportJson()))
+                        Toast.makeText(context, "JSON diagnostic report copied", Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+
+            categories.forEach { (category, list) ->
+                item(key = "cat_$category") {
+                    Text(
+                        text = category.uppercase(),
+                        color = AccentCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp,
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                    )
+                }
+                items(list, key = { it.id }) { probe ->
+                    ProbeCard(
+                        probe = probe,
+                        onRerun = { onRunSingle(probe.id) },
+                    )
+                }
+            }
+
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun HeroSummaryCard(
+    state: DashboardState,
+    onRunAll: () -> Unit,
+    onCopyReport: () -> Unit,
+) {
+    val total = state.probes.size
+    val progress = if (total > 0) state.completedCount.toFloat() / total else 0f
+    val verdictColor = when {
+        state.isRunningAll -> AccentCyan
+        state.verifiedCount >= 7 -> AccentEmerald
+        state.verifiedCount >= 4 -> AccentAmber
+        else -> AccentCoral
+    }
+    val verdictText = when {
+        state.isRunningAll -> "Verifying Pixel hardware suite (${state.completedCount}/$total)…"
+        state.verifiedCount >= 7 -> "Hardware Suite Ready (${state.verifiedCount}/$total verified)"
+        else -> "${state.verifiedCount}/$total Verified • ${state.partialCount} Partial"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = CardSurface,
+        border = BorderStroke(1.dp, CardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AccentEmerald.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Memory, contentDescription = null, tint = AccentEmerald)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "SiliconCheck",
+                        color = TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = state.deviceSummary,
+                        color = AccentCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Text(text = state.osSummary, color = TextMuted, fontSize = 12.sp)
+
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = verdictText,
+                color = verdictColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape),
+                color = verdictColor,
+                trackColor = CardBorder,
+            )
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Button(
+                    onClick = onRunAll,
+                    enabled = !state.isRunningAll,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (state.isRunningAll) "Running…" else "Run All")
+                }
+                OutlinedButton(
+                    onClick = onCopyReport,
+                    border = BorderStroke(1.dp, CardBorder),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy JSON", color = TextPrimary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProbeCard(
+    probe: ProbeResult,
+    onRerun: () -> Unit,
+) {
+    var expanded by remember(probe.id) { mutableStateOf(probe.id == "titan_strongbox" || probe.id == "litert_tpu" || probe.id == "aicore_genai") }
+    val statusColor = when (probe.status) {
+        ProbeStatus.VERIFIED -> AccentEmerald
+        ProbeStatus.PARTIAL -> AccentAmber
+        ProbeStatus.BLOCKED, ProbeStatus.CRASHED -> AccentCoral
+        ProbeStatus.RUNNING -> AccentCyan
+        ProbeStatus.UNAVAILABLE, ProbeStatus.PENDING -> AccentSlate
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = CardSurface,
+        border = BorderStroke(1.dp, if (probe.status == ProbeStatus.CRASHED) AccentCoral.copy(alpha = 0.6f) else CardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded },
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when (probe.status) {
+                    ProbeStatus.RUNNING -> CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = AccentCyan,
+                    )
+                    ProbeStatus.VERIFIED -> Icon(Icons.Outlined.CheckCircle, null, tint = AccentEmerald, modifier = Modifier.size(20.dp))
+                    ProbeStatus.PARTIAL -> Icon(Icons.Outlined.WarningAmber, null, tint = AccentAmber, modifier = Modifier.size(20.dp))
+                    else -> Icon(Icons.Outlined.ErrorOutline, null, tint = statusColor, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(probe.title, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(probe.subtitle, color = TextMuted, fontSize = 11.sp)
+                }
+                StatusBadge(probe.status.name, statusColor)
+                IconButton(onClick = onRerun, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Re-run", tint = TextMuted, modifier = Modifier.size(18.dp))
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = probe.headline,
+                color = if (probe.status == ProbeStatus.VERIFIED) TextPrimary else statusColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+
+            AnimatedVisibility(visible = expanded && (probe.metrics.isNotEmpty() || probe.detail.isNotEmpty())) {
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    if (probe.detail.isNotEmpty()) {
+                        Text(probe.detail, color = TextMuted, fontSize = 12.sp, lineHeight = 16.sp)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    HorizontalDivider(color = CardBorder)
+                    Spacer(Modifier.height(8.dp))
+                    probe.metrics.forEach { m ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = m.label,
+                                color = TextMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(0.45f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = m.value,
+                                color = TextPrimary,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.weight(0.55f),
+                            )
+                        }
+                    }
+                    if (probe.durationMs > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Completed in ${probe.durationMs} ms",
+                            color = AccentSlate,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusBadge(label: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.6.sp,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+        )
+    }
+}
