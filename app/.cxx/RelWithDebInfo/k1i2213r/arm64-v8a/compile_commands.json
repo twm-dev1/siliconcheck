@@ -1,8 +1,0 @@
-[
-{
-  "directory": "/home/twm/SiliconCheck/app/.cxx/RelWithDebInfo/k1i2213r/arm64-v8a",
-  "command": "/home/twm/Android/Sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android29 --sysroot=/home/twm/Android/Sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/sysroot -Dsiliconcheck_native_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -O3 -std=c++20 -Wall -Wextra -O2 -g -DNDEBUG -fPIC -o CMakeFiles/siliconcheck_native.dir/silicon_probes.cpp.o -c /home/twm/SiliconCheck/app/src/main/cpp/silicon_probes.cpp",
-  "file": "/home/twm/SiliconCheck/app/src/main/cpp/silicon_probes.cpp",
-  "output": "CMakeFiles/siliconcheck_native.dir/silicon_probes.cpp.o"
-}
-]

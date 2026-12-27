@@ -1,3 +1,0 @@
-/home/twm/SiliconCheck/app/.cxx/RelWithDebInfo/k1i2213r/arm64-v8a/CMakeFiles/siliconcheck_native.dir
-/home/twm/SiliconCheck/app/.cxx/RelWithDebInfo/k1i2213r/arm64-v8a/CMakeFiles/edit_cache.dir
-/home/twm/SiliconCheck/app/.cxx/RelWithDebInfo/k1i2213r/arm64-v8a/CMakeFiles/rebuild_cache.dir
