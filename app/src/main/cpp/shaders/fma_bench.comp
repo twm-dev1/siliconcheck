@@ -7,16 +7,19 @@ layout(std430, binding = 0) buffer OutputBuf {
 
 layout(push_constant) uniform Params {
     uint iters;
+    float scale;
+    float bias;
 } params;
 
 void main() {
     uint idx = gl_GlobalInvocationID.x;
-    vec4 a0 = vec4(2.0);
-    vec4 a1 = vec4(2.0);
-    vec4 a2 = vec4(2.0);
-    vec4 a3 = vec4(2.0);
-    const vec4 half_v = vec4(0.5);
-    const vec4 one_v = vec4(1.0);
+    vec4 seed = data[idx];
+    vec4 a0 = seed;
+    vec4 a1 = seed;
+    vec4 a2 = seed;
+    vec4 a3 = seed;
+    vec4 half_v = vec4(params.scale);
+    vec4 one_v = vec4(params.bias);
 
     for (uint i = 0u; i < params.iters; ++i) {
         a0 = fma(a0, half_v, one_v);

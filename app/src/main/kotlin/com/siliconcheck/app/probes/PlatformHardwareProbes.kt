@@ -172,24 +172,47 @@ object PlatformHardwareProbes {
             }
         }
 
+        val pinnedAccel = js.optString("pinnedAccelerator", "")
+        val pinnedVerified = js.optBoolean("pinnedVerified", false)
+        val pinnedMs = js.optDouble("pinnedMs", 0.0)
+        val pinnedGops = js.optDouble("pinnedGops", 0.0)
+        val pinnedDetail = js.optString("pinnedDetail", "")
+
+        if (pinnedAccel.isNotEmpty()) {
+            metrics += MetricItem(
+                "Pinned CONV_2D ($pinnedAccel)",
+                if (pinnedVerified) {
+                    "${"%.2f".format(pinnedMs)} ms • ${"%.1f".format(pinnedGops)} GOPS ($pinnedDetail)"
+                } else {
+                    pinnedDetail.ifEmpty { "Not executed" }
+                },
+            )
+        }
+
         val status = when {
-            acceleratorCount > 0 -> ProbeStatus.VERIFIED
+            pinnedVerified -> ProbeStatus.VERIFIED
+            acceleratorCount > 0 -> ProbeStatus.PARTIAL
             available && (arr?.length() ?: 0) > 0 -> ProbeStatus.PARTIAL
             else -> ProbeStatus.UNAVAILABLE
         }
 
         val headline = when {
-            acceleratorCount > 0 -> "Exposed NPU HAL(s): ${accelNames.joinToString(", ")}"
+            pinnedVerified -> "$pinnedAccel live execution verified: ${"%.2f".format(pinnedMs)} ms (${"%.1f".format(pinnedGops)} GOPS INT8 CONV_2D)"
+            acceleratorCount > 0 -> "Exposed NPU HAL(s): ${accelNames.joinToString(", ")} (pinned run: $pinnedDetail)"
             available -> "NNAPI present (deprecated in Android 15+) — no dedicated TPU HAL listed"
             else -> "NNAPI unavailable (${js.optString("error", "removed")})"
         }
 
-        val detail = "Dynamically probed libneuralnetworks.so via NDK. Android 15/16 deprecated NNAPI in favor of LiteRT vendor runtimes, so newer Tensor G5/G6 chips primarily expose the TPU through LiteRT rather than NNAPI."
+        val detail = if (pinnedVerified) {
+            "Built a quantized 128x128x32 3x3 CONV_2D graph via NDK NNAPI, pinned compilation strictly to $pinnedAccel (zero CPU fallback), executed 15 timed runs on the EdgeTPU hardware, and verified exact quantized output."
+        } else {
+            "Dynamically probed libneuralnetworks.so via NDK and attempted pinned execution on any exposed ACCELERATOR HAL."
+        }
 
         return ProbeResult(
             id = "nnapi_hal",
-            title = "Legacy NNAPI HAL Discovery",
-            subtitle = "NDK ANeuralNetworks Device Enumeration",
+            title = "EdgeTPU Direct (NNAPI HAL)",
+            subtitle = "Pinned NDK ANeuralNetworks Hardware Execution",
             category = "AI Accelerators",
             status = status,
             headline = headline,

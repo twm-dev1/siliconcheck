@@ -33,7 +33,7 @@ data class DashboardState(
     val completedCount: Int get() = probes.count { it.status != ProbeStatus.PENDING && it.status != ProbeStatus.RUNNING }
 
     fun toReportJson(): String = JSONObject().apply {
-        put("app", "SiliconCheck 0.1.0")
+        put("app", "SiliconCheck 0.2.0")
         put("device", Build.MODEL)
         put("codename", Build.DEVICE)
         put("soc", if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}".trim() else Build.HARDWARE)
@@ -51,7 +51,7 @@ data class DashboardState(
             ProbeResult("sandbox_audit", "SELinux Device Node Audit", "Verifying /dev/edgetpu* & /dev/gxp Sandbox Boundaries", "Security Silicon", ProbeStatus.PENDING, "Waiting to run…", ""),
             ProbeResult("litert_tpu", "Tensor TPU / NPU (LiteRT 2.5)", "Bundled Google Tensor NPU Runtime — Zero Play Services", "AI Accelerators", ProbeStatus.PENDING, "Waiting to run…", ""),
             ProbeResult("aicore_genai", "AICore / Gemini Nano", "ML Kit GenAI Prompt API (com.google.android.aicore)", "AI Accelerators", ProbeStatus.PENDING, "Waiting to run…", ""),
-            ProbeResult("nnapi_hal", "Legacy NNAPI HAL Discovery", "NDK ANeuralNetworks Device Enumeration", "AI Accelerators", ProbeStatus.PENDING, "Waiting to run…", ""),
+            ProbeResult("nnapi_hal", "EdgeTPU Direct (NNAPI HAL)", "Pinned NDK ANeuralNetworks Hardware Execution", "AI Accelerators", ProbeStatus.PENDING, "Waiting to run…", ""),
             ProbeResult("vulkan_gpu", "GPU Vulkan Compute", "Native SPIR-V Compute Shader & Extensions", "Compute & Memory Safety", ProbeStatus.PENDING, "Waiting to run…", ""),
             ProbeResult("cpu_mte", "ARMv9 CPU, SIMD & MTE", "Core Topology, ARM Extensions, MTE Tagging & Native FLOP/s", "Compute & Memory Safety", ProbeStatus.PENDING, "Waiting to run…", ""),
             ProbeResult("media_engines", "Hardware Media Engines", "BigOcean / MFC AV1, HEVC, VP9 & H.264 Silicon", "Media, ISP & Sensors", ProbeStatus.PENDING, "Waiting to run…", ""),

@@ -30,8 +30,18 @@ object AiCoreProbe {
         var inferenceMs: Long? = null
         var errorDetail: String? = null
 
-        val client = runCatching { Generation.getClient() }.getOrElse { e ->
-            errorDetail = "Client init failed: ${e.javaClass.simpleName}: ${e.message}"
+        val client = runCatching {
+            // Ensure MlKitContext is initialized even under aggressive R8 / process setups
+            runCatching {
+                val clazz = Class.forName("com.google.mlkit.common.sdkinternal.MlKitContext")
+                val initMethod = clazz.getMethod("initializeIfNeeded", Context::class.java)
+                initMethod.invoke(null, context.applicationContext)
+            }
+            Generation.getClient()
+        }.getOrElse { e ->
+            val topFrame = e.stackTrace.firstOrNull()?.let { " @ ${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }.orEmpty()
+            errorDetail = "Client init failed: ${e.javaClass.simpleName}: ${e.message}$topFrame"
+            metrics += MetricItem("Init Error", errorDetail.take(120))
             null
         }
 
@@ -62,11 +72,11 @@ object AiCoreProbe {
                         metrics += MetricItem("Token Limit", it.toString())
                     }
 
-                runCatching { withTimeout(5_000L) { client.isThinkingModeAvailable() } }
+                runCatching { withTimeout(5_000L) { client.getAvailableFeatures() } }
                     .getOrNull()
-                    ?.let {
-                        thinkingAvailable = it
-                        metrics += MetricItem("Thinking Mode", if (it) "Supported" else "No")
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { feats ->
+                        metrics += MetricItem("GenAI Features", feats.joinToString(", "))
                     }
 
                 if (featureStatus == FeatureStatus.AVAILABLE) {

@@ -11,9 +11,9 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 
 object LiteRtTpuProbe {
-    private const val MODEL_ASSET = "mobilenet_v2_1.0_224_quant.tflite"
-    private const val INPUT_BYTES = 1 * 224 * 224 * 3 // UINT8 [1, 224, 224, 3]
-    private const val OUTPUT_BYTES = 1001             // UINT8 [1, 1001]
+    private const val MODEL_ASSET = "mobilenet_v2_int8.tflite"
+    private const val INPUT_BYTES = 1 * 224 * 224 * 3 // Signed INT8 [1, 224, 224, 3]
+    private const val OUTPUT_BYTES = 1001             // Signed INT8 [1, 1001]
 
     private data class BackendRun(
         val success: Boolean,
@@ -198,18 +198,14 @@ object LiteRtTpuProbe {
             val median = timesMs[runs / 2]
             val nativeNs = runCatching { model.lastNativeInferenceDurationNanoseconds }.getOrDefault(0L)
 
-            val outBuf = ByteBuffer.allocateDirect(OUTPUT_BYTES).order(ByteOrder.nativeOrder())
-            outputs[0].read(outBuf)
-            outBuf.rewind()
-            val outArr = ByteArray(OUTPUT_BYTES)
-            outBuf.get(outArr)
+            val outArr = outputs[0].readInt8()
 
             var bestIdx = 0
-            var bestVal = -1
+            var bestVal = Int.MIN_VALUE
             for (i in outArr.indices) {
-                val u = outArr[i].toInt() and 0xFF
-                if (u > bestVal) {
-                    bestVal = u
+                val s = outArr[i].toInt()
+                if (s > bestVal) {
+                    bestVal = s
                     bestIdx = i
                 }
             }
@@ -240,7 +236,7 @@ object LiteRtTpuProbe {
         if (a == null || b == null || a.size != b.size) return "N/A"
         var maxDiff = 0
         for (i in a.indices) {
-            val d = abs((a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF))
+            val d = abs(a[i].toInt() - b[i].toInt())
             if (d > maxDiff) maxDiff = d
         }
         return if (maxDiff <= 6) "PASS (max Δ=$maxDiff/255)" else "Divergent (max Δ=$maxDiff/255)"

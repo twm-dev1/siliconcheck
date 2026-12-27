@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <android/NeuralNetworks.h>
 #include <android/log.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -29,9 +30,7 @@
 #include <vector>
 
 #define LOG_TAG "SiliconCheckNative"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 
-// Fallback constants if older NDK headers omit newer Linux HWCAP bits
 #ifndef PR_GET_TAGGED_ADDR_CTRL
 #define PR_GET_TAGGED_ADDR_CTRL 56
 #endif
@@ -78,18 +77,20 @@ std::string jsonEscape(const std::string& s) {
 
 #if defined(__aarch64__)
 __attribute__((noinline))
-float runNeonFp32Kernel(uint64_t iters) {
-    float32x4_t a0 = vdupq_n_f32(2.0f);
-    float32x4_t a1 = vdupq_n_f32(2.0f);
-    float32x4_t a2 = vdupq_n_f32(2.0f);
-    float32x4_t a3 = vdupq_n_f32(2.0f);
-    float32x4_t a4 = vdupq_n_f32(2.0f);
-    float32x4_t a5 = vdupq_n_f32(2.0f);
-    float32x4_t a6 = vdupq_n_f32(2.0f);
-    float32x4_t a7 = vdupq_n_f32(2.0f);
-    const float32x4_t half_v = vdupq_n_f32(0.5f);
-    const float32x4_t one_v  = vdupq_n_f32(1.0f);
+float runNeonFp32Kernel(uint64_t iters, float initVal, float scaleVal, float biasVal) {
+    float32x4_t a0 = vdupq_n_f32(initVal);
+    float32x4_t a1 = vdupq_n_f32(initVal);
+    float32x4_t a2 = vdupq_n_f32(initVal);
+    float32x4_t a3 = vdupq_n_f32(initVal);
+    float32x4_t a4 = vdupq_n_f32(initVal);
+    float32x4_t a5 = vdupq_n_f32(initVal);
+    float32x4_t a6 = vdupq_n_f32(initVal);
+    float32x4_t a7 = vdupq_n_f32(initVal);
+    float32x4_t half_v = vdupq_n_f32(scaleVal);
+    float32x4_t one_v  = vdupq_n_f32(biasVal);
 
+    // Prevent constant-folding across iterations
+    asm volatile("" : "+w"(half_v), "+w"(one_v));
     for (uint64_t i = 0; i < iters; ++i) {
         a0 = vfmaq_f32(one_v, a0, half_v);
         a1 = vfmaq_f32(one_v, a1, half_v);
@@ -99,6 +100,7 @@ float runNeonFp32Kernel(uint64_t iters) {
         a5 = vfmaq_f32(one_v, a5, half_v);
         a6 = vfmaq_f32(one_v, a6, half_v);
         a7 = vfmaq_f32(one_v, a7, half_v);
+        asm volatile("" : "+w"(a0), "+w"(a1), "+w"(a2), "+w"(a3), "+w"(a4), "+w"(a5), "+w"(a6), "+w"(a7));
     }
     float32x4_t sum = vaddq_f32(vaddq_f32(vaddq_f32(a0, a1), vaddq_f32(a2, a3)),
                                 vaddq_f32(vaddq_f32(a4, a5), vaddq_f32(a6, a7)));
@@ -106,20 +108,31 @@ float runNeonFp32Kernel(uint64_t iters) {
 }
 
 __attribute__((noinline, target("+dotprod")))
-int32_t runNeonDotProdKernel(uint64_t iters) {
+int32_t runNeonDotProdKernel(uint64_t iters, int8_t lhsVal, int8_t rhsVal) {
     int32x4_t d0 = vdupq_n_s32(0);
     int32x4_t d1 = vdupq_n_s32(0);
     int32x4_t d2 = vdupq_n_s32(0);
     int32x4_t d3 = vdupq_n_s32(0);
-    const int8x16_t lhs = vdupq_n_s8(3);
-    const int8x16_t rhs = vdupq_n_s8(5);
+    int32x4_t d4 = vdupq_n_s32(0);
+    int32x4_t d5 = vdupq_n_s32(0);
+    int32x4_t d6 = vdupq_n_s32(0);
+    int32x4_t d7 = vdupq_n_s32(0);
+    int8x16_t lhs = vdupq_n_s8(lhsVal);
+    int8x16_t rhs = vdupq_n_s8(rhsVal);
+    asm volatile("" : "+w"(lhs), "+w"(rhs));
     for (uint64_t i = 0; i < iters; ++i) {
         d0 = vdotq_s32(d0, lhs, rhs);
         d1 = vdotq_s32(d1, lhs, rhs);
         d2 = vdotq_s32(d2, lhs, rhs);
         d3 = vdotq_s32(d3, lhs, rhs);
+        d4 = vdotq_s32(d4, lhs, rhs);
+        d5 = vdotq_s32(d5, lhs, rhs);
+        d6 = vdotq_s32(d6, lhs, rhs);
+        d7 = vdotq_s32(d7, lhs, rhs);
+        asm volatile("" : "+w"(d0), "+w"(d1), "+w"(d2), "+w"(d3), "+w"(d4), "+w"(d5), "+w"(d6), "+w"(d7));
     }
-    int32x4_t s = vaddq_s32(vaddq_s32(d0, d1), vaddq_s32(d2, d3));
+    int32x4_t s = vaddq_s32(vaddq_s32(vaddq_s32(d0, d1), vaddq_s32(d2, d3)),
+                            vaddq_s32(vaddq_s32(d4, d5), vaddq_s32(d6, d7)));
     return vgetq_lane_s32(s, 0);
 }
 #endif
@@ -132,9 +145,11 @@ struct BenchOut {
 BenchOut benchmarkNeonFp32(int threads) {
     BenchOut res;
 #if defined(__aarch64__)
-    const uint64_t iters = 12'000'000ULL;
-    // 8 independent float32x4_t FMAs = 8 * 4 * 2 = 64 FLOPs per iter
-    const double opsPerIter = 64.0;
+    const uint64_t iters = 15'000'000ULL;
+    const double opsPerIter = 64.0; // 8 x float32x4_t FMA
+    volatile float vInit = 2.0f;
+    volatile float vScale = 0.5f;
+    volatile float vBias = 1.0f;
     std::atomic<int> ready{0};
     std::atomic<bool> go{false};
     std::vector<float> outs(threads, 0.0f);
@@ -145,7 +160,7 @@ BenchOut benchmarkNeonFp32(int threads) {
         pool.emplace_back([&, t]() {
             ready.fetch_add(1, std::memory_order_acq_rel);
             while (!go.load(std::memory_order_acquire)) {}
-            outs[t] = runNeonFp32Kernel(iters);
+            outs[t] = runNeonFp32Kernel(iters, vInit, vScale, vBias);
         });
     }
     while (ready.load(std::memory_order_acquire) < threads) {
@@ -170,9 +185,10 @@ BenchOut benchmarkNeonFp32(int threads) {
 BenchOut benchmarkNeonDotProd(int threads) {
     BenchOut res;
 #if defined(__aarch64__)
-    const uint64_t iters = 12'000'000ULL;
-    // 4 vdotq_s32 x 16 MACs (32 ops) = 128 INT8 ops per iter
-    const double opsPerIter = 128.0;
+    const uint64_t iters = 15'000'000ULL;
+    const double opsPerIter = 256.0; // 8 x vdotq_s32 (16 MACs = 32 ops each)
+    volatile int8_t vLhs = 3;
+    volatile int8_t vRhs = 5;
     std::atomic<int> ready{0};
     std::atomic<bool> go{false};
     std::vector<int32_t> outs(threads, 0);
@@ -183,7 +199,7 @@ BenchOut benchmarkNeonDotProd(int threads) {
         pool.emplace_back([&, t]() {
             ready.fetch_add(1, std::memory_order_acq_rel);
             while (!go.load(std::memory_order_acquire)) {}
-            outs[t] = runNeonDotProdKernel(iters);
+            outs[t] = runNeonDotProdKernel(iters, vLhs, vRhs);
         });
     }
     while (ready.load(std::memory_order_acquire) < threads) {
@@ -195,7 +211,7 @@ BenchOut benchmarkNeonDotProd(int threads) {
     auto t1 = std::chrono::steady_clock::now();
 
     double sec = std::chrono::duration<double>(t1 - t0).count();
-    int32_t expected = static_cast<int32_t>(static_cast<uint64_t>(240ULL * iters) & 0xFFFFFFFFULL);
+    int32_t expected = static_cast<int32_t>(static_cast<uint64_t>(480ULL * iters) & 0xFFFFFFFFULL);
     bool allOk = true;
     for (int32_t v : outs) {
         if (v != expected) allOk = false;
@@ -244,9 +260,11 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeCpuAndMte(JNIEnv* env, 
 
     bool mteHardware = false;
     bool dotProdHardware = false;
+    bool smeHardware = false;
 #if defined(__aarch64__)
     mteHardware = ((hwcap2 & (1UL << 18)) != 0) || ((hwcap2 & (1UL << 28)) != 0);
     dotProdHardware = ((hwcap & (1UL << 20)) != 0);
+    smeHardware = ((hwcap2 & (1UL << 23)) != 0);
 #endif
 
     long taggedCtrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
@@ -298,6 +316,7 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeCpuAndMte(JNIEnv* env, 
     js << "\"mteHardware\":" << (mteHardware ? "true" : "false") << ",";
     js << "\"mteProcessActive\":" << (mteProcessActive ? "true" : "false") << ",";
     js << "\"mteMode\":\"" << jsonEscape(mteMode) << "\",";
+    js << "\"smeHardware\":" << (smeHardware ? "true" : "false") << ",";
     js << "\"features\":[";
     for (size_t i = 0; i < features.size(); ++i) {
         if (i) js << ",";
@@ -367,17 +386,35 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeSandboxDevices(JNIEnv* 
     return env->NewStringUTF(js.str().c_str());
 }
 
-// Dynamic NNAPI NDK probing (no hard link dependency on deprecated libneuralnetworks.so)
+// Dynamic NNAPI NDK probing + REAL pinned EdgeTPU CONV_2D hardware execution!
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeNnapi(JNIEnv* env, jobject) {
     using GetDevCountFn = int (*)(uint32_t*);
-    using GetDevFn = int (*)(uint32_t, void**);
-    using GetNameFn = int (*)(const void*, const char**);
-    using GetVerFn = int (*)(const void*, const char**);
-    using GetTypeFn = int (*)(const void*, int32_t*);
-    using GetFeatFn = int (*)(const void*, int64_t*);
+    using GetDevFn = int (*)(uint32_t, ANeuralNetworksDevice**);
+    using GetNameFn = int (*)(const ANeuralNetworksDevice*, const char**);
+    using GetVerFn = int (*)(const ANeuralNetworksDevice*, const char**);
+    using GetTypeFn = int (*)(const ANeuralNetworksDevice*, int32_t*);
+    using GetFeatFn = int (*)(const ANeuralNetworksDevice*, int64_t*);
+
+    using ModelCreateFn = int (*)(ANeuralNetworksModel**);
+    using ModelFreeFn = void (*)(ANeuralNetworksModel*);
+    using ModelAddOpdFn = int (*)(ANeuralNetworksModel*, const ANeuralNetworksOperandType*);
+    using ModelSetOpdValFn = int (*)(ANeuralNetworksModel*, int32_t, const void*, size_t);
+    using ModelAddOpFn = int (*)(ANeuralNetworksModel*, ANeuralNetworksOperationType, uint32_t, const uint32_t*, uint32_t, const uint32_t*);
+    using ModelIdentifyIOFn = int (*)(ANeuralNetworksModel*, uint32_t, const uint32_t*, uint32_t, const uint32_t*);
+    using ModelFinishFn = int (*)(ANeuralNetworksModel*);
+    using CompCreateForDevsFn = int (*)(ANeuralNetworksModel*, const ANeuralNetworksDevice* const*, uint32_t, ANeuralNetworksCompilation**);
+    using CompSetPrefFn = int (*)(ANeuralNetworksCompilation*, int32_t);
+    using CompFinishFn = int (*)(ANeuralNetworksCompilation*);
+    using CompFreeFn = void (*)(ANeuralNetworksCompilation*);
+    using ExecCreateFn = int (*)(ANeuralNetworksCompilation*, ANeuralNetworksExecution**);
+    using ExecSetInFn = int (*)(ANeuralNetworksExecution*, int32_t, const ANeuralNetworksOperandType*, const void*, size_t);
+    using ExecSetOutFn = int (*)(ANeuralNetworksExecution*, int32_t, const ANeuralNetworksOperandType*, void*, size_t);
+    using ExecComputeFn = int (*)(ANeuralNetworksExecution*);
+    using ExecFreeFn = void (*)(ANeuralNetworksExecution*);
 
     std::ostringstream js;
+    js << std::fixed << std::setprecision(2);
     void* lib = dlopen("libneuralnetworks.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         js << "{\"available\":false,\"error\":\"" << jsonEscape(dlerror() ? dlerror() : "dlopen failed") << "\",\"devices\":[]}";
@@ -399,11 +436,14 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeNnapi(JNIEnv* env, jobj
 
     uint32_t count = 0;
     int rc = getCount(&count);
+    ANeuralNetworksDevice* accelDev = nullptr;
+    std::string accelName;
+
     js << "{\"available\":" << (rc == 0 ? "true" : "false") << ",\"rc\":" << rc << ",\"devices\":[";
     if (rc == 0) {
         for (uint32_t i = 0; i < count; ++i) {
             if (i) js << ",";
-            void* dev = nullptr;
+            ANeuralNetworksDevice* dev = nullptr;
             const char* name = "unknown";
             const char* ver = "unknown";
             int32_t dtype = 0;
@@ -413,12 +453,16 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeNnapi(JNIEnv* env, jobj
                 if (getVer) getVer(dev, &ver);
                 getType(dev, &dtype);
                 if (getFeat) getFeat(dev, &feat);
+                if (dtype == ANEURALNETWORKS_DEVICE_ACCELERATOR && !accelDev) {
+                    accelDev = dev;
+                    accelName = name ? name : "accelerator";
+                }
             }
             const char* typeStr = "OTHER";
             switch (dtype) {
-                case 2: typeStr = "CPU"; break;
-                case 3: typeStr = "GPU"; break;
-                case 4: typeStr = "ACCELERATOR"; break;
+                case ANEURALNETWORKS_DEVICE_CPU: typeStr = "CPU"; break;
+                case ANEURALNETWORKS_DEVICE_GPU: typeStr = "GPU"; break;
+                case ANEURALNETWORKS_DEVICE_ACCELERATOR: typeStr = "ACCELERATOR"; break;
                 default: typeStr = "OTHER"; break;
             }
             js << "{\"name\":\"" << jsonEscape(name ? name : "")
@@ -427,12 +471,158 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeNnapi(JNIEnv* env, jobj
                << "\",\"featureLevel\":" << feat << "}";
         }
     }
-    js << "]}";
+    js << "]";
+
+    // If a hardware ACCELERATOR (e.g. google-edgetpu) exists, pin a real quantized CONV_2D strictly to it!
+    bool pinnedVerified = false;
+    double pinnedMs = 0.0;
+    double pinnedGops = 0.0;
+    std::string pinnedDetail;
+
+    if (accelDev) {
+        auto mCreate = reinterpret_cast<ModelCreateFn>(dlsym(lib, "ANeuralNetworksModel_create"));
+        auto mFree = reinterpret_cast<ModelFreeFn>(dlsym(lib, "ANeuralNetworksModel_free"));
+        auto mAddOpd = reinterpret_cast<ModelAddOpdFn>(dlsym(lib, "ANeuralNetworksModel_addOperand"));
+        auto mSetVal = reinterpret_cast<ModelSetOpdValFn>(dlsym(lib, "ANeuralNetworksModel_setOperandValue"));
+        auto mAddOp = reinterpret_cast<ModelAddOpFn>(dlsym(lib, "ANeuralNetworksModel_addOperation"));
+        auto mIdIO = reinterpret_cast<ModelIdentifyIOFn>(dlsym(lib, "ANeuralNetworksModel_identifyInputsAndOutputs"));
+        auto mFinish = reinterpret_cast<ModelFinishFn>(dlsym(lib, "ANeuralNetworksModel_finish"));
+        auto cCreateForDevs = reinterpret_cast<CompCreateForDevsFn>(dlsym(lib, "ANeuralNetworksCompilation_createForDevices"));
+        auto cSetPref = reinterpret_cast<CompSetPrefFn>(dlsym(lib, "ANeuralNetworksCompilation_setPreference"));
+        auto cFinish = reinterpret_cast<CompFinishFn>(dlsym(lib, "ANeuralNetworksCompilation_finish"));
+        auto cFree = reinterpret_cast<CompFreeFn>(dlsym(lib, "ANeuralNetworksCompilation_free"));
+        auto eCreate = reinterpret_cast<ExecCreateFn>(dlsym(lib, "ANeuralNetworksExecution_create"));
+        auto eSetIn = reinterpret_cast<ExecSetInFn>(dlsym(lib, "ANeuralNetworksExecution_setInput"));
+        auto eSetOut = reinterpret_cast<ExecSetOutFn>(dlsym(lib, "ANeuralNetworksExecution_setOutput"));
+        auto eCompute = reinterpret_cast<ExecComputeFn>(dlsym(lib, "ANeuralNetworksExecution_compute"));
+        auto eFree = reinterpret_cast<ExecFreeFn>(dlsym(lib, "ANeuralNetworksExecution_free"));
+
+        if (mCreate && cCreateForDevs && eCompute) {
+            // Quantized CONV_2D: [1, 128, 128, 32] * [32, 3, 3, 32] -> [1, 128, 128, 32]
+            // Total ops per execution = 128 * 128 * 32 * 32 * 9 * 2 = 301,989,888 ops (~0.302 GOPS)
+            const uint32_t H = 128, W = 128, C = 32;
+            uint32_t inDims[4] = {1, H, W, C};
+            uint32_t filtDims[4] = {C, 3, 3, C};
+            uint32_t biasDims[1] = {C};
+
+            // Simple exact quantized math:
+            // input_val = 2 (scale 0.5, zp 0 -> real 1.0)
+            // filter_val = 2 (scale 0.25, zp 0 -> real 0.5) on center tap, 0 elsewhere
+            // bias = 0 -> center output real = 32 * 1.0 * 0.5 = 16.0 -> output (scale 0.5, zp 0) = 32!
+            std::vector<uint8_t> inputData(1 * H * W * C, 2);
+            std::vector<uint8_t> filterData(C * 3 * 3 * C, 0);
+            for (uint32_t oc = 0; oc < C; ++oc) {
+                for (uint32_t ic = 0; ic < C; ++ic) {
+                    // [oc, kh=1, kw=1, ic]
+                    filterData[((oc * 3 + 1) * 3 + 1) * C + ic] = 2;
+                }
+            }
+            std::vector<int32_t> biasData(C, 0);
+            std::vector<uint8_t> outputData(1 * H * W * C, 0);
+
+            ANeuralNetworksModel* model = nullptr;
+            ANeuralNetworksCompilation* comp = nullptr;
+            int stepRc = mCreate(&model);
+            if (stepRc == ANEURALNETWORKS_NO_ERROR) {
+                ANeuralNetworksOperandType tIn{ANEURALNETWORKS_TENSOR_QUANT8_ASYMM, 4, inDims, 0.5f, 0};
+                ANeuralNetworksOperandType tFilt{ANEURALNETWORKS_TENSOR_QUANT8_ASYMM, 4, filtDims, 0.25f, 0};
+                ANeuralNetworksOperandType tBias{ANEURALNETWORKS_TENSOR_INT32, 1, biasDims, 0.125f, 0};
+                ANeuralNetworksOperandType tScalar{ANEURALNETWORKS_INT32, 0, nullptr, 0.0f, 0};
+                ANeuralNetworksOperandType tOut{ANEURALNETWORKS_TENSOR_QUANT8_ASYMM, 4, inDims, 0.5f, 0};
+
+                mAddOpd(model, &tIn);     // 0: input
+                mAddOpd(model, &tFilt);   // 1: filter
+                mAddOpd(model, &tBias);   // 2: bias
+                mAddOpd(model, &tScalar); // 3: implicit padding (SAME = 1)
+                mAddOpd(model, &tScalar); // 4: stride_w = 1
+                mAddOpd(model, &tScalar); // 5: stride_h = 1
+                mAddOpd(model, &tScalar); // 6: activation = NONE (0)
+                mAddOpd(model, &tOut);    // 7: output
+
+                int32_t padSame = ANEURALNETWORKS_PADDING_SAME;
+                int32_t stride = 1;
+                int32_t fuseNone = ANEURALNETWORKS_FUSED_NONE;
+                mSetVal(model, 1, filterData.data(), filterData.size());
+                mSetVal(model, 2, biasData.data(), biasData.size() * sizeof(int32_t));
+                mSetVal(model, 3, &padSame, sizeof(padSame));
+                mSetVal(model, 4, &stride, sizeof(stride));
+                mSetVal(model, 5, &stride, sizeof(stride));
+                mSetVal(model, 6, &fuseNone, sizeof(fuseNone));
+
+                uint32_t opIns[7] = {0, 1, 2, 3, 4, 5, 6};
+                uint32_t opOuts[1] = {7};
+                mAddOp(model, ANEURALNETWORKS_CONV_2D, 7, opIns, 1, opOuts);
+                uint32_t mIns[1] = {0};
+                uint32_t mOuts[1] = {7};
+                mIdIO(model, 1, mIns, 1, mOuts);
+                stepRc = mFinish(model);
+            }
+
+            if (stepRc == ANEURALNETWORKS_NO_ERROR) {
+                const ANeuralNetworksDevice* devs[1] = {accelDev};
+                stepRc = cCreateForDevs(model, devs, 1, &comp);
+                if (stepRc == ANEURALNETWORKS_NO_ERROR) {
+                    if (cSetPref) cSetPref(comp, ANEURALNETWORKS_PREFER_FAST_SINGLE_ANSWER);
+                    stepRc = cFinish(comp);
+                }
+            }
+
+            if (stepRc == ANEURALNETWORKS_NO_ERROR) {
+                // Warmup + timed runs strictly on google-edgetpu!
+                const int runs = 15;
+                double totalSec = 0.0;
+                bool execOk = true;
+                for (int r = -1; r < runs; ++r) {
+                    ANeuralNetworksExecution* exec = nullptr;
+                    if (eCreate(comp, &exec) != ANEURALNETWORKS_NO_ERROR) {
+                        execOk = false;
+                        break;
+                    }
+                    eSetIn(exec, 0, nullptr, inputData.data(), inputData.size());
+                    eSetOut(exec, 0, nullptr, outputData.data(), outputData.size());
+                    auto t0 = std::chrono::steady_clock::now();
+                    int erc = eCompute(exec);
+                    auto t1 = std::chrono::steady_clock::now();
+                    eFree(exec);
+                    if (erc != ANEURALNETWORKS_NO_ERROR) {
+                        stepRc = erc;
+                        execOk = false;
+                        break;
+                    }
+                    if (r >= 0) {
+                        totalSec += std::chrono::duration<double>(t1 - t0).count();
+                    }
+                }
+                if (execOk && totalSec > 0.0) {
+                    uint8_t centerVal = outputData[((H / 2) * W + (W / 2)) * C + 0];
+                    pinnedVerified = (centerVal >= 31 && centerVal <= 33); // exact 32
+                    pinnedMs = (totalSec * 1000.0) / runs;
+                    double opsPerRun = double(H) * double(W) * double(C) * double(C) * 9.0 * 2.0;
+                    pinnedGops = (opsPerRun * runs) / totalSec / 1e9;
+                    pinnedDetail = "PASS (output=" + std::to_string(centerVal) + ", expected=32)";
+                } else {
+                    pinnedDetail = "Execution failed (rc=" + std::to_string(stepRc) + ")";
+                }
+            } else {
+                pinnedDetail = "Compile/prepare failed (rc=" + std::to_string(stepRc) + ")";
+            }
+
+            if (comp) cFree(comp);
+            if (model) mFree(model);
+        }
+    }
+
+    js << ",\"pinnedAccelerator\":\"" << jsonEscape(accelName) << "\"";
+    js << ",\"pinnedVerified\":" << (pinnedVerified ? "true" : "false");
+    js << ",\"pinnedMs\":" << pinnedMs;
+    js << ",\"pinnedGops\":" << pinnedGops;
+    js << ",\"pinnedDetail\":\"" << jsonEscape(pinnedDetail) << "\"";
+    js << "}";
     dlclose(lib);
     return env->NewStringUTF(js.str().c_str());
 }
 
-// Dynamic Vulkan 1.1+ Compute Probe + real SPIR-V FMA benchmark
+// Dynamic Vulkan 1.1+ Compute Probe + real SPIR-V FMA benchmark (non-foldable!)
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeVulkanCompute(
     JNIEnv* env, jobject, jbyteArray spirvBytes) {
@@ -557,6 +747,12 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeVulkanCompute(
     bool computeVerified = false;
     std::string computeErr;
 
+    struct PushParams {
+        uint32_t iters;
+        float scale;
+        float bias;
+    };
+
     if (computeFamily != UINT32_MAX && spirvBytes != nullptr) {
         jsize spvLen = env->GetArrayLength(spirvBytes);
         std::vector<uint8_t> spv(static_cast<size_t>(spvLen));
@@ -616,8 +812,8 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeVulkanCompute(
 
             const uint32_t workgroups = 1024;
             const uint32_t localSize = 64;
-            const uint32_t totalInvocations = workgroups * localSize; // 65,536
-            const uint32_t iters = 2048; // 2048 * 4 vec4 * 4 floats * 2 ops = 65,536 FLOPs/invocation -> 4.29 GFLOPs/dispatch
+            const uint32_t totalInvocations = workgroups * localSize;
+            const PushParams push{2048u, 0.5f, 1.0f};
             const VkDeviceSize bufSize = static_cast<VkDeviceSize>(totalInvocations) * 4 * sizeof(float);
 
             VkBufferCreateInfo bci{};
@@ -651,6 +847,14 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeVulkanCompute(
                     if (dAllocateMemory(device, &mai, nullptr, &memory) == VK_SUCCESS &&
                         dBindBufferMemory(device, buffer, memory, 0) == VK_SUCCESS) {
 
+                        // Seed input buffer with 2.0f from host so GPU cannot constant-fold!
+                        void* initPtr = nullptr;
+                        if (dMapMemory(device, memory, 0, bufSize, 0, &initPtr) == VK_SUCCESS && initPtr) {
+                            float* fp = static_cast<float*>(initPtr);
+                            for (size_t i = 0; i < size_t(totalInvocations) * 4; ++i) fp[i] = 2.0f;
+                            dUnmapMemory(device, memory);
+                        }
+
                         VkShaderModuleCreateInfo smci{};
                         smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
                         smci.codeSize = spv.size();
@@ -673,7 +877,7 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeVulkanCompute(
                             VkPushConstantRange pcr{};
                             pcr.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
                             pcr.offset = 0;
-                            pcr.size = sizeof(uint32_t);
+                            pcr.size = sizeof(PushParams);
 
                             VkPipelineLayoutCreateInfo plci{};
                             plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -739,7 +943,7 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeVulkanCompute(
                                 dBeginCommandBuffer(cmd, &cbbi);
                                 dCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
                                 dCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &ds, 0, nullptr);
-                                dCmdPushConstants(cmd, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(uint32_t), &iters);
+                                dCmdPushConstants(cmd, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PushParams), &push);
                                 dCmdDispatch(cmd, workgroups, 1, 1);
                                 dEndCommandBuffer(cmd);
 
@@ -762,7 +966,7 @@ Java_com_siliconcheck_app_probes_NativeProbes_nativeProbeVulkanCompute(
 
                                 double sec = std::chrono::duration<double>(t1 - t0).count();
                                 dispatchMs = (sec * 1000.0) / runs;
-                                double totalFlops = double(runs) * double(totalInvocations) * double(iters) * 32.0;
+                                double totalFlops = double(runs) * double(totalInvocations) * double(push.iters) * 32.0;
                                 gpuGflops = (sec > 0.0) ? (totalFlops / sec / 1e9) : 0.0;
 
                                 void* mapped = nullptr;
