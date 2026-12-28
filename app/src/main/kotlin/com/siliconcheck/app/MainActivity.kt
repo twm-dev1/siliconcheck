@@ -33,9 +33,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.siliconcheck.app.probes.InstalledAppsInventory
 import com.siliconcheck.app.probes.ProbeResult
 import com.siliconcheck.app.probes.ProbeStatus
 import com.siliconcheck.app.ui.DashboardState
@@ -153,9 +156,13 @@ private fun SiliconCheckScreen(
                     state = state,
                     onRunAll = onRunAll,
                     onCopyReport = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("SiliconCheck Report", state.toReportJson()))
-                        Toast.makeText(context, "JSON diagnostic report copied", Toast.LENGTH_SHORT).show()
+                        copyToClipboardSafe(
+                            context = context,
+                            label = "SiliconCheck Report",
+                            text = state.toReportJson(indentSpaces = 2),
+                            compactFallback = { state.toReportJson(indentSpaces = 0) },
+                            toastText = "JSON diagnostic report copied",
+                        )
                     },
                 )
             }
@@ -175,9 +182,29 @@ private fun SiliconCheckScreen(
                     ProbeCard(
                         probe = probe,
                         llmDownload = if (probe.id == "open_llm") state.llmDownload else null,
+                        installedApps = if (probe.id == "installed_apps") state.installedApps else null,
                         onRerun = { onRunSingle(probe.id) },
                         onDownloadDefaultLlm = onDownloadDefaultLlm,
                         onPickLocalLlm = onPickLocalLlm,
+                        onCopyAppsMarkdown = {
+                            val inv = state.installedApps ?: return@ProbeCard
+                            copyToClipboardSafe(
+                                context = context,
+                                label = "SiliconCheck Installed Apps",
+                                text = inv.toGoogleAppsMarkdown(),
+                                toastText = "Copied ${inv.totalGoogleCount} Google apps + ${inv.otherUserApps.size} other user apps",
+                            )
+                        },
+                        onCopyAppsJson = {
+                            val inv = state.installedApps ?: return@ProbeCard
+                            copyToClipboardSafe(
+                                context = context,
+                                label = "SiliconCheck Installed Apps JSON",
+                                text = inv.toJson().toString(2),
+                                compactFallback = { inv.toJson().toString() },
+                                toastText = "Copied ${inv.allApps.size} installed apps (JSON)",
+                            )
+                        },
                     )
                 }
             }
@@ -295,13 +322,17 @@ private fun HeroSummaryCard(
 private fun ProbeCard(
     probe: ProbeResult,
     llmDownload: LlmDownloadState?,
+    installedApps: InstalledAppsInventory?,
     onRerun: () -> Unit,
     onDownloadDefaultLlm: () -> Unit,
     onPickLocalLlm: () -> Unit,
+    onCopyAppsMarkdown: () -> Unit,
+    onCopyAppsJson: () -> Unit,
 ) {
     var expanded by remember(probe.id) {
         mutableStateOf(
-            probe.id == "titan_strongbox" ||
+            probe.id == "installed_apps" ||
+                probe.id == "titan_strongbox" ||
                 probe.id == "litert_tpu" ||
                 probe.id == "nnapi_hal" ||
                 probe.id == "open_llm",
@@ -359,6 +390,36 @@ private fun ProbeCard(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
             )
+
+            // Quick copy controls for the Installed Apps Audit card
+            if (installedApps != null) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Button(
+                        onClick = onCopyAppsMarkdown,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald, contentColor = Color(0xFF042018)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy Apps List", fontSize = 12.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onCopyAppsJson,
+                        border = BorderStroke(1.dp, CardBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.DataObject, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy All JSON", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+            }
 
             // Extra interactive controls for the Open-Weights LLM card
             if (llmDownload != null) {
@@ -473,4 +534,29 @@ private fun StatusBadge(label: String, color: Color) {
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
         )
     }
+}
+
+private fun copyToClipboardSafe(
+    context: Context,
+    label: String,
+    text: String,
+    toastText: String,
+    compactFallback: (() -> String)? = null,
+) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val copied = runCatching {
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        true
+    }.getOrElse {
+        if (compactFallback != null) {
+            runCatching {
+                cm.setPrimaryClip(ClipData.newPlainText(label, compactFallback()))
+                true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+    }
+    val msg = if (copied) toastText else "Failed to copy (payload too large for clipboard)"
+    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 }

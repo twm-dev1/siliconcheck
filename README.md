@@ -4,6 +4,7 @@ A Pixel hardware verification suite for GrapheneOS (built with Pixel 10 / Tensor
 
 ## Verified Subsystems
 
+- **Installed Apps Audit:** Enumerates all installed user and system packages (`QUERY_ALL_PACKAGES`), identifies Google / Alphabet apps by package namespace, known Google package IDs, and APK signing certificate organization, and provides one-tap Markdown & JSON clipboard export.
 - **Titan M2 / M3 StrongBox:** Generates ephemeral StrongBox-backed EC P-256 and AES-256-GCM keys, performs live hardware sign/verify & encrypt/decrypt round-trips, and parses the X.509 Hardware Key Attestation extension (`1.3.6.1.4.1.11129.2.1.17`) for KeyMint level, bootloader lock state, and Verified Boot (`SELF_SIGNED` on GrapheneOS).
 - **SELinux Device Node Audit:** Confirms raw `/dev/edgetpu*` and `/dev/gxp` nodes are properly blocked from `untrusted_app`.
 - **Tensor TPU / NPU (LiteRT 2.5):** Uses the bundled Google Tensor NPU runtime (`libLiteRtCompilerPlugin_google_tensor.so` + `libLiteRtDispatch_GoogleTensor.so`) to run quantized MobileNetV2 strictly on NPU (`disableAutoFallbackToCpu()`), GPU, and CPU, measuring real speedup and output agreement—no Play Services required.

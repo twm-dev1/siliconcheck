@@ -7,6 +7,8 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.siliconcheck.app.probes.AiCoreProbe
+import com.siliconcheck.app.probes.InstalledAppsInventory
+import com.siliconcheck.app.probes.InstalledAppsProbe
 import com.siliconcheck.app.probes.IsolatedProbeRunner
 import com.siliconcheck.app.probes.IsolatedProbeService
 import com.siliconcheck.app.probes.OpenLlmProbe
@@ -40,14 +42,15 @@ data class DashboardState(
     val osSummary: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) • Patch ${Build.VERSION.SECURITY_PATCH}",
     val isRunningAll: Boolean = false,
     val llmDownload: LlmDownloadState = LlmDownloadState(),
+    val installedApps: InstalledAppsInventory? = null,
     val probes: List<ProbeResult> = initialProbes(),
 ) {
     val verifiedCount: Int get() = probes.count { it.status == ProbeStatus.VERIFIED }
     val partialCount: Int get() = probes.count { it.status == ProbeStatus.PARTIAL }
     val completedCount: Int get() = probes.count { it.status != ProbeStatus.PENDING && it.status != ProbeStatus.RUNNING }
 
-    fun toReportJson(): String = JSONObject().apply {
-        put("app", "SiliconCheck 0.3.0")
+    fun toReportJson(indentSpaces: Int = 2): String = JSONObject().apply {
+        put("app", "SiliconCheck 0.4.0")
         put("device", Build.MODEL)
         put("codename", Build.DEVICE)
         put("soc", if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}".trim() else Build.HARDWARE)
@@ -57,10 +60,14 @@ data class DashboardState(
         put("verified", verifiedCount)
         put("total", probes.size)
         put("probes", JSONArray().apply { probes.forEach { put(it.toJson()) } })
-    }.toString(2)
+        if (installedApps != null) {
+            put("installedApps", installedApps.toJson())
+        }
+    }.let { if (indentSpaces > 0) it.toString(indentSpaces) else it.toString() }
 
     companion object {
         fun initialProbes(): List<ProbeResult> = listOf(
+            ProbeResult("installed_apps", "Installed Apps Audit", "Google Apps & Full Installed Package Inventory", "Installed Software", ProbeStatus.PENDING, "Waiting to run…", ""),
             ProbeResult("titan_strongbox", "Titan M2 / M3 StrongBox", "Dedicated Hardware Security Coprocessor & Key Attestation", "Security Silicon", ProbeStatus.PENDING, "Waiting to run…", ""),
             ProbeResult("sandbox_audit", "SELinux Device Node Audit", "Verifying /dev/edgetpu* & /dev/gxp Sandbox Boundaries", "Security Silicon", ProbeStatus.PENDING, "Waiting to run…", ""),
             ProbeResult("litert_tpu", "Tensor TPU / NPU (LiteRT 2.5)", "Bundled Google Tensor NPU Runtime + Native Diagnostics", "AI Accelerators", ProbeStatus.PENDING, "Waiting to run…", ""),
@@ -138,7 +145,7 @@ class SiliconViewModel(application: Application) : AndroidViewModel(application)
                         instanceFollowRedirects = true
                         connectTimeout = 20_000
                         readTimeout = 30_000
-                        setRequestProperty("User-Agent", "SiliconCheck/0.3.0")
+                        setRequestProperty("User-Agent", "SiliconCheck/0.4.0")
                     }
                     conn.connect()
                     if (conn.responseCode !in 200..299) {
@@ -275,6 +282,11 @@ class SiliconViewModel(application: Application) : AndroidViewModel(application)
         val ctx = getApplication<Application>()
         val result = withContext(Dispatchers.Default) {
             when (id) {
+                "installed_apps" -> {
+                    val out = InstalledAppsProbe.run(ctx)
+                    _state.update { it.copy(installedApps = out.inventory) }
+                    out.probeResult
+                }
                 "titan_strongbox" -> TitanSecurityProbe.run(ctx)
                 "sandbox_audit" -> IsolatedProbeRunner.runIsolated(
                     ctx,
