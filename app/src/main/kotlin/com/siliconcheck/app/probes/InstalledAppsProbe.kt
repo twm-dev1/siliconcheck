@@ -164,7 +164,11 @@ object InstalledAppsClassifier {
         "waymo",
     )
 
-    fun classifyGoogle(packageName: String, signerSubjectDn: String?): String? {
+    fun classifyGoogle(
+        packageName: String,
+        signerSubjectDn: String?,
+        installer: String? = null,
+    ): String? {
         val pkgLower = packageName.lowercase()
         if (pkgLower.startsWith("com.google.")) {
             return "package:com.google.*"
@@ -176,10 +180,22 @@ object InstalledAppsClassifier {
         if (org != null) {
             val orgLower = org.lowercase()
             if (GOOGLE_SIGNER_KEYWORDS.any { orgLower.contains(it) }) {
+                // Google Play App Signing signs third-party Play Store apps with CN=Android, O=Google Inc.
+                if (installer == "com.android.vending" && isPlayAppSigningCert(signerSubjectDn)) {
+                    return null
+                }
                 return "signer:$org"
             }
         }
         return null
+    }
+
+    private fun isPlayAppSigningCert(subjectDn: String?): Boolean {
+        if (subjectDn.isNullOrBlank()) return false
+        val attrs = parseRfc2253Attributes(subjectDn)
+        val cn = attrs["CN"]?.lowercase().orEmpty()
+        val org = attrs["O"]?.lowercase().orEmpty()
+        return cn == "android" && org.contains("google")
     }
 
     /**
@@ -277,7 +293,7 @@ object InstalledAppsProbe {
                 null
             }
             val signerOrg = InstalledAppsClassifier.extractSignerOrg(subjectDn)
-            val googleReason = InstalledAppsClassifier.classifyGoogle(pkg, subjectDn)
+            val googleReason = InstalledAppsClassifier.classifyGoogle(pkg, subjectDn, installer)
 
             InstalledAppInfo(
                 packageName = pkg,

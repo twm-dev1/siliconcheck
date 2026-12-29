@@ -84,6 +84,14 @@ class InstalledAppsClassifierTest {
                 "CN=Signal,O=Signal Foundation",
             ),
         )
+        // Third-party Play Store apps using Google Play App Signing should not be flagged as Google apps
+        assertNull(
+            InstalledAppsClassifier.classifyGoogle(
+                packageName = "com.Slack",
+                signerSubjectDn = "CN=Android,OU=Android,O=Google Inc.,L=Mountain View,ST=California,C=US",
+                installer = "com.android.vending",
+            ),
+        )
     }
 
     @Test

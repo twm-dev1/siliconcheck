@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,6 +81,9 @@ import com.siliconcheck.app.probes.ProbeStatus
 import com.siliconcheck.app.ui.DashboardState
 import com.siliconcheck.app.ui.LlmDownloadState
 import com.siliconcheck.app.ui.SiliconViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val BgCanvas = Color(0xFF0B1117)
 private val CardSurface = Color(0xFF131C26)
@@ -116,12 +121,29 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) viewModel.importLocalLlmModel(uri)
                 }
 
+                var pendingJsonExport by remember { mutableStateOf<String?>(null) }
+                val saveJsonLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json"),
+                ) { uri: Uri? ->
+                    val payload = pendingJsonExport
+                    pendingJsonExport = null
+                    if (uri != null && payload != null) {
+                        viewModel.saveJsonToUri(uri, payload) { _, message ->
+                            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+
                 SiliconCheckScreen(
                     state = state,
                     onRunAll = { viewModel.runAllProbes() },
                     onRunSingle = { viewModel.runSingleProbe(it) },
                     onDownloadDefaultLlm = { viewModel.downloadDefaultLlmModel() },
                     onPickLocalLlm = { filePicker.launch(arrayOf("*/*")) },
+                    onSaveJsonFile = { defaultName, jsonPayload ->
+                        pendingJsonExport = jsonPayload
+                        saveJsonLauncher.launch(defaultName)
+                    },
                 )
             }
         }
@@ -135,6 +157,7 @@ private fun SiliconCheckScreen(
     onRunSingle: (String) -> Unit,
     onDownloadDefaultLlm: () -> Unit,
     onPickLocalLlm: () -> Unit,
+    onSaveJsonFile: (String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val categories = remember(state.probes) {
@@ -155,6 +178,12 @@ private fun SiliconCheckScreen(
                 HeroSummaryCard(
                     state = state,
                     onRunAll = onRunAll,
+                    onSaveJson = {
+                        onSaveJsonFile(
+                            defaultJsonFilename("siliconcheck"),
+                            state.toReportJson(indentSpaces = 2),
+                        )
+                    },
                     onCopyReport = {
                         copyToClipboardSafe(
                             context = context,
@@ -205,6 +234,13 @@ private fun SiliconCheckScreen(
                                 toastText = "Copied ${inv.allApps.size} installed apps (JSON)",
                             )
                         },
+                        onSaveAppsJson = {
+                            val inv = state.installedApps ?: return@ProbeCard
+                            onSaveJsonFile(
+                                defaultJsonFilename("siliconcheck-apps"),
+                                inv.toJson().toString(2),
+                            )
+                        },
                     )
                 }
             }
@@ -218,6 +254,7 @@ private fun SiliconCheckScreen(
 private fun HeroSummaryCard(
     state: DashboardState,
     onRunAll: () -> Unit,
+    onSaveJson: () -> Unit,
     onCopyReport: () -> Unit,
 ) {
     val total = state.probes.size
@@ -291,27 +328,36 @@ private fun HeroSummaryCard(
 
             Spacer(Modifier.height(16.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Button(
                     onClick = onRunAll,
                     enabled = !state.isRunningAll,
                     colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (state.isRunningAll) "Running…" else "Run All")
+                    Text(if (state.isRunningAll) "Running…" else "Run All", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onSaveJson,
+                    border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Outlined.Save, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Save JSON", color = AccentCyan, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onCopyReport,
                     border = BorderStroke(1.dp, CardBorder),
-                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
-                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Copy JSON", color = TextPrimary)
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy JSON", tint = TextPrimary, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -328,6 +374,7 @@ private fun ProbeCard(
     onPickLocalLlm: () -> Unit,
     onCopyAppsMarkdown: () -> Unit,
     onCopyAppsJson: () -> Unit,
+    onSaveAppsJson: () -> Unit,
 ) {
     var expanded by remember(probe.id) {
         mutableStateOf(
@@ -409,14 +456,21 @@ private fun ProbeCard(
                         Text("Copy Apps List", fontSize = 12.sp, maxLines = 1)
                     }
                     OutlinedButton(
-                        onClick = onCopyAppsJson,
-                        border = BorderStroke(1.dp, CardBorder),
+                        onClick = onSaveAppsJson,
+                        border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.6f)),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Outlined.DataObject, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Save, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Copy All JSON", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
+                        Text("Save JSON", color = AccentCyan, fontSize = 12.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onCopyAppsJson,
+                        border = BorderStroke(1.dp, CardBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Outlined.DataObject, contentDescription = "Copy Apps JSON", tint = TextPrimary, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -559,4 +613,10 @@ private fun copyToClipboardSafe(
     }
     val msg = if (copied) toastText else "Failed to copy (payload too large for clipboard)"
     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+}
+
+private fun defaultJsonFilename(prefix: String): String {
+    val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+    val dev = (Build.DEVICE ?: "android").lowercase().replace(Regex("[^a-z0-9_-]"), "")
+    return "$prefix-$dev-$stamp.json"
 }

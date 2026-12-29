@@ -29,6 +29,10 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 data class LlmDownloadState(
     val isDownloading: Boolean = false,
@@ -50,7 +54,11 @@ data class DashboardState(
     val completedCount: Int get() = probes.count { it.status != ProbeStatus.PENDING && it.status != ProbeStatus.RUNNING }
 
     fun toReportJson(indentSpaces: Int = 2): String = JSONObject().apply {
-        put("app", "SiliconCheck 0.4.0")
+        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        put("app", "SiliconCheck 0.5.0")
+        put("generatedAt", isoFormat.format(Date()))
         put("device", Build.MODEL)
         put("codename", Build.DEVICE)
         put("soc", if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}".trim() else Build.HARDWARE)
@@ -145,7 +153,7 @@ class SiliconViewModel(application: Application) : AndroidViewModel(application)
                         instanceFollowRedirects = true
                         connectTimeout = 20_000
                         readTimeout = 30_000
-                        setRequestProperty("User-Agent", "SiliconCheck/0.4.0")
+                        setRequestProperty("User-Agent", "SiliconCheck/0.5.0")
                     }
                     conn.connect()
                     if (conn.responseCode !in 200..299) {
@@ -266,6 +274,30 @@ class SiliconViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             }
+        }
+    }
+
+    fun saveJsonToUri(
+        uri: Uri,
+        jsonContent: String,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = jsonContent.toByteArray(Charsets.UTF_8)
+                    ctx.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    } ?: error("Could not open destination file")
+                    val name = resolveDisplayName(ctx, uri) ?: "report.json"
+                    val sizeKb = (bytes.size / 1024.0)
+                    "Saved $name (${"%.1f".format(sizeKb)} KB)"
+                }
+            }
+            outcome.onSuccess { msg -> onResult(true, msg) }
+                .onFailure { e -> onResult(false, "Save failed: ${e.message}") }
         }
     }
 
